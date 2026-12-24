@@ -38,6 +38,8 @@ with closing(sqlite3.connect(DB)) as db:
         serie INTEGER, data INTEGER, versao INTEGER, evento INTEGER,
         PRIMARY KEY(grupo,msg))""")
 
+    db.execute("CREATE TABLE IF NOT EXISTS lideranca(id INTEGER PRIMARY KEY, grupo TEXT)")
+
 def interpretar(texto):
     texto = texto.replace("\ufe0f","").replace("\u200b","")
     principal = re.split(r"(?i)padr[ãa]o\s+saiu|resultado\s+ft", texto)[0]
@@ -89,7 +91,7 @@ def mercados(p):
         if a+b>i: yield f'Over {i}.5'
 
 def resumo(db):
-    grupos={g:dict(nome=g,seq=0,data=0,lista=[],total=0,greens=0) for g in GRUPOS}
+    grupos={g:dict(grupo=g,nome=g,seq=0,data=0,lista=[],total=0,greens=0) for g in GRUPOS}
     for g,n,v,s,d,p in db.execute("SELECT grupo,titulo,green,serie,data,placar FROM sinais ORDER BY data,msg"):
         x=grupos[g]
         x['nome']=n
@@ -104,7 +106,14 @@ def resumo(db):
     for x in grupos.values():
         x['validos']=sum(bool(p) for p in x['lista'])
         x['conta']=Counter(m for p in x['lista'] if p for m in mercados(p))
-    return sorted(grupos.values(),key=lambda x:(-x['seq'],-x['data']))
+    registro=db.execute("SELECT grupo FROM lideranca WHERE id=1").fetchone()
+    anterior=registro[0] if registro else None
+    return sorted(grupos.values(),key=lambda x:(-x['seq'],x['grupo']!=anterior,-x['data']))
+
+def lider_isolado(rows):
+    if rows[0]['seq'] > rows[1]['seq']:
+        return rows[0]['grupo']
+    return None
 
 def lideres(rows):
     return [x for x in rows if x['seq']][:2]
@@ -132,7 +141,7 @@ def escala(x):
     return sorted(((k,x['conta'][k]) for k in MERCADOS), key=lambda item:-item[1])
 
 def grafico(rows,demo=False):
-    im=Image.new('RGB',(1200,690),'#09182b')
+    im=Image.new('RGB',(1200,870+74*(len(rows)-len(lideres(rows)))),'#09182b')
     d=ImageDraw.Draw(im)
     branco,cinza='#f3f8ff','#b4c9df'
     def txt(x,y,s,t=28,c=branco,w=1100,right=False):
@@ -169,6 +178,17 @@ def grafico(rows,demo=False):
             d.rounded_rectangle((a+262,y+5,a+396,y+18),6,'#2b4965')
             if v: d.rounded_rectangle((a+262,y+5,a+262+max(3,round(134*v/n)),y+18),6,cor)
             txt(a+522,y,pct(v,n),26,cor,116,True)
+    txt(48,702,'Demais grupos',35)
+    for x1,label in [(48,'POS.'),(135,'GRUPO'),(680,'SEGUIDOS'),(1150,'PARTICIPAÇÃO')]:
+        txt(x1,774,label,24,cinza,300,x1==1150)
+    for j,x in enumerate(rows[len(top):]):
+        y=823+j*74
+        if j%2==0: d.rounded_rectangle((39,y-15,1161,y+45),12,'#10243b')
+        txt(51,y,str(j+len(top)+1)+'º',29,cinza)
+        txt(135,y,nome(x),30,branco,490)
+        txt(790,y,str(x['seq']) if x['total'] else '—',30,branco,140,True)
+        txt(1128,y,pct(x['seq'],total) if x['total'] else '—',30,'#aed5ff',180,True)
+    txt(48,im.height-51,'—  Sem dados suficientes',23,cinza)
     arq=BytesIO()
     im.save(arq,'PNG')
     arq.seek(0)
@@ -197,15 +217,22 @@ def processar(m,evento):
             db.execute("BEGIN IMMEDIATE")
             antigo=db.execute("SELECT versao,evento FROM sinais WHERE grupo=? AND msg=?",(g,mid)).fetchone()
             if antigo and (versao,evento)<=antigo: return
-            antes=lideres(resumo(db))
+            registro=db.execute("SELECT grupo FROM lideranca WHERE id=1").fetchone()
+            anterior=registro[0] if registro else lider_isolado(resumo(db))
             db.execute("INSERT OR REPLACE INTO sinais VALUES (?,?,?,?,?,?,?,?,?,?)",
                        (g,mid,nome,*sinal,m['date'],versao,evento,p))
             rows=resumo(db)
-            if antes!=lideres(rows): return rows
+            atual=lider_isolado(rows)
+            # Em empate, guardar a última líder isolada. Sem histórico, só iniciar.
+            referencia=atual or anterior
+            if referencia and (not registro or registro[0]!=referencia):
+                db.execute("INSERT OR REPLACE INTO lideranca VALUES(1,?)",(referencia,))
+            if atual and anterior and atual!=anterior:
+                return rows
 
 @app.get('/')
 def saude():
-    return jsonify(ok=True,versao='top2-4mercados')
+    return jsonify(ok=True,versao='nova-lideranca-1')
 
 @app.post('/'+TOKEN)
 def webhook():
