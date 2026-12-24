@@ -90,11 +90,15 @@ def mercados(p):
     for i in (1,2,3):
         if a+b>i: yield f'Over {i}.5'
 
+NOMES = dict(zip(GRUPOS, ['Kynny','Andresa','Maria','Sakura','Havena','Adnelza','Kamila','Débora','Kesia','Angela']))
 def resumo(db):
-    grupos={g:dict(grupo=g,nome=g,seq=0,data=0,lista=[],total=0,greens=0) for g in GRUPOS}
+    grupos={g:dict(grupo=g,nome=f"{NOMES[g]} - {g}",seq=0,data=0,lista=[],total=0,greens=0) for g in GRUPOS}
     for g,n,v,s,d,p in db.execute("SELECT grupo,titulo,green,serie,data,placar FROM sinais ORDER BY data,msg"):
         x=grupos[g]
-        x['nome']=n
+        if n:
+            titulo=re.sub(r'[^\w .–—-]', '', n).strip()
+            titulo=re.sub(rf'(?i)\b{g}\b','',titulo).strip(' .–—-')
+            if titulo: x['nome']=f'{titulo} - {g}'
         if v is None: continue
         x['total']+=1
         x['greens']+=v
@@ -108,7 +112,7 @@ def resumo(db):
         x['conta']=Counter(m for p in x['lista'] if p for m in mercados(p))
     registro=db.execute("SELECT grupo FROM lideranca WHERE id=1").fetchone()
     anterior=registro[0] if registro else None
-    return sorted(grupos.values(),key=lambda x:(-x['seq'],x['grupo']!=anterior,-x['data']))
+    return sorted(grupos.values(),key=lambda x:(-x['seq'],not x['total'],x['grupo']!=anterior,-x['data']))
 
 def lider_isolado(rows):
     if rows[0]['seq'] > rows[1]['seq']:
@@ -125,6 +129,9 @@ def detalhes(rows):
     linhas=['📊 <b>Mercados da sequência atual</b>']
     for x in rows:
         n=x['validos']
+        if not x['total']:
+            linhas.append(f"\n<b>{escape(x['nome'])}</b> · Aguardando resultado")
+            continue
         linhas.append(f"\n<b>{escape(x['nome'])}</b> · {x['seq']} seguidos · {n} placares")
         linhas.append(f"Coleta local  🟢 {x['greens']}  🔴 {x['total']-x['greens']}")
         if n:
@@ -154,7 +161,8 @@ def grafico(rows,demo=False):
     top=lideres(rows)
     txt(48,42,'INGRID   /   '+('EXEMPLO SIMULADO' if demo else 'SUPERVISORA'),26,'#59dabe')
     txt(46,100,'Greens seguidos',58)
-    txt(48,182,f'Participação no total de {total} greens dos dez grupos',28,cinza)
+    conhecidos=sum(bool(x['total']) for x in rows)
+    txt(48,182,f'{conhecidos} de 10 grupos com resultado   •   {total} greens nas sequências',28,cinza)
     for i,cor in enumerate(('#56e6b7','#83c5ff')):
         a=40+570*i
         d.rounded_rectangle((a,248,a+550,655),28,'#142c46')
@@ -179,16 +187,21 @@ def grafico(rows,demo=False):
             if v: d.rounded_rectangle((a+262,y+5,a+262+max(3,round(134*v/n)),y+18),6,cor)
             txt(a+522,y,pct(v,n),26,cor,116,True)
     txt(48,702,'Demais grupos',35)
-    for x1,label in [(48,'POS.'),(135,'GRUPO'),(680,'SEGUIDOS'),(1150,'PARTICIPAÇÃO')]:
+    for x1,label in [(48,'POS.'),(135,'GREENS SEGUIDOS'),(490,'GRUPO'),(1150,'PARTICIPAÇÃO')]:
         txt(x1,774,label,24,cinza,300,x1==1150)
     for j,x in enumerate(rows[len(top):]):
         y=823+j*74
         if j%2==0: d.rounded_rectangle((39,y-15,1161,y+45),12,'#10243b')
-        txt(51,y,str(j+len(top)+1)+'º',29,cinza)
-        txt(135,y,nome(x),30,branco,490)
-        txt(790,y,str(x['seq']) if x['total'] else '—',30,branco,140,True)
-        txt(1128,y,pct(x['seq'],total) if x['total'] else '—',30,'#aed5ff',180,True)
-    txt(48,im.height-51,'—  Sem dados suficientes',23,cinza)
+        registrado=bool(x['total'])
+        txt(51,y,str(j+len(top)+1)+'º' if registrado else '·',29,cinza)
+        txt(490,y,nome(x),30,branco,440)
+        seq=x['seq']
+        if registrado:
+            txt(135,y,f'{seq} '+('green' if seq==1 else 'greens'),30,'#56e6b7' if seq else cinza,300)
+            txt(1128,y,pct(seq,total),30,'#aed5ff',180,True)
+        else:
+            txt(135,y,'Aguardando resultado',26,cinza,325)
+    txt(48,im.height-51,'A classificação considera apenas os grupos com resultado registrado.',23,cinza)
     arq=BytesIO()
     im.save(arq,'PNG')
     arq.seek(0)
@@ -232,7 +245,7 @@ def processar(m,evento):
 
 @app.get('/')
 def saude():
-    return jsonify(ok=True,versao='nova-lideranca-1')
+    return jsonify(ok=True,versao='nomes-grupos-3')
 
 @app.post('/'+TOKEN)
 def webhook():
