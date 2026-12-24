@@ -416,9 +416,10 @@ def remove_webhook():
 
 @app.route(f"/{TOKEN}", methods=["POST"])
 def telegram_webhook():
-    update = request.get_json(force=True, silent=True)
-    if update:
+    dados = request.get_json(force=True, silent=True)
+    if dados:
         try:
+            update = telebot.types.Update.de_json(dados)
             bot.process_new_updates([update])
         except Exception as e:
             print("Erro ao processar update:", e)
